@@ -1,0 +1,121 @@
+
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;500&family=DM+Mono:wght@400;500&family=Shippori+Mincho:wght@400;500&display=swap');
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --ink: var(--color-text-primary, #1f1b16);
+      --ink2: var(--color-text-secondary, #51483d);
+      --ink3: var(--color-text-tertiary, #84776a);
+      --paper: var(--color-background-primary, #fffdfa);
+      --paper2: var(--color-background-secondary, #f6f1e9);
+      --border: var(--color-border-tertiary, #d9cfbf);
+      --border2: var(--color-border-secondary, #cbbfaa);
+      --red: #D85A30;
+      --green: #639922;
+      --serif: 'Shippori Mincho', 'Noto Serif JP', serif;
+      --mono: 'DM Mono', monospace;
+    }
+    html, body, #root { min-height: 100%; }
+    body { background: var(--paper); }
+    #app { font-family: var(--serif); color: var(--ink); max-width: 680px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+    .top-bar { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 0.5px solid var(--border2); padding-bottom: 0.75rem; margin-bottom: 1.5rem; }
+    .app-title { font-size: 22px; font-weight: 500; letter-spacing: 0.08em; }
+    .app-title span { font-size: 13px; font-weight: 400; color: var(--ink3); margin-left: 8px; font-family: var(--mono); }
+    .settings-btn { background: none; border: 0.5px solid var(--border2); border-radius: 6px; padding: 4px 12px; font-size: 12px; font-family: var(--mono); color: var(--ink2); cursor: pointer; }
+    .settings-btn:hover { background: var(--paper2); }
+    .nav { display: flex; gap: 4px; margin-bottom: 1.5rem; border-bottom: 0.5px solid var(--border); }
+    .nav-btn { background: none; border: none; border-bottom: 2px solid transparent; padding: 8px 16px; font-size: 13px; font-family: var(--serif); color: var(--ink3); cursor: pointer; }
+    .nav-btn.active { color: var(--ink); border-bottom-color: var(--ink); }
+    .section { display: none; }
+    .section.active { display: block; }
+    .config-panel { background: var(--paper2); border: 0.5px solid var(--border); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; display: none; }
+    .config-panel.open { display: block; }
+    .config-row { display: grid; grid-template-columns: 120px 1fr; gap: 8px; margin-bottom: 10px; align-items: center; }
+    .config-label { font-size: 12px; font-family: var(--mono); color: var(--ink3); }
+    .config-row input { font-family: var(--mono); font-size: 12px; padding: 5px 10px; border: 0.5px solid var(--border2); border-radius: 6px; background: var(--paper); color: var(--ink); width: 100%; }
+    .add-word-row { display: flex; gap: 8px; margin-bottom: 1.5rem; }
+    .add-word-row input { flex: 1; font-family: var(--serif); font-size: 15px; padding: 8px 14px; border: 0.5px solid var(--border2); border-radius: 6px; background: var(--paper); color: var(--ink); }
+    .btn-primary { background: var(--ink); color: var(--paper); border: none; border-radius: 6px; padding: 8px 18px; font-family: var(--serif); font-size: 13px; cursor: pointer; }
+    .btn-primary:disabled { opacity: 0.35; cursor: not-allowed; }
+    .loading-line { font-size: 13px; font-family: var(--mono); color: var(--ink3); animation: pulse 1.2s infinite; padding: 4px 0; }
+    @keyframes pulse { 0%,100%{opacity:0.4} 50%{opacity:1} }
+    .word-card { border: 0.5px solid var(--border); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 10px; background: var(--paper); position: relative; }
+    .word-main { display: flex; align-items: baseline; gap: 10px; }
+    .word-jp { font-size: 20px; font-weight: 500; }
+    .word-reading { font-size: 13px; color: var(--ink3); font-family: var(--mono); }
+    .word-due { position: absolute; top: 10px; right: 12px; font-size: 11px; font-family: var(--mono); color: var(--red); }
+    .word-due.ok { color: var(--ink3); }
+    .word-meaning { font-size: 14px; color: var(--ink2); margin: 6px 0; line-height: 1.6; }
+    .word-example { font-size: 13px; color: var(--ink3); font-style: italic; border-left: 2px solid var(--border2); padding-left: 10px; line-height: 1.7; }
+    .tag { font-size: 11px; font-family: var(--mono); color: var(--ink3); border: 0.5px solid var(--border); border-radius: 3px; padding: 2px 7px; margin-right: 4px; }
+
+    /* ── 复习模块 ── */
+    .review-home { display: flex; flex-direction: column; gap: 12px; }
+    .review-stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
+    .stat-card { background: var(--paper2); border: 0.5px solid var(--border); border-radius: 10px; padding: 14px 16px; text-align: center; }
+    .stat-num { font-size: 28px; font-weight: 500; letter-spacing: 0.02em; }
+    .stat-num.red { color: var(--red); }
+    .stat-num.green { color: var(--green); }
+    .stat-label { font-size: 11px; font-family: var(--mono); color: var(--ink3); margin-top: 2px; letter-spacing: 0.04em; }
+    .review-options { display: flex; flex-direction: column; gap: 8px; }
+    .review-option-btn {
+      display: flex; align-items: center; justify-content: space-between;
+      border: 0.5px solid var(--border2); border-radius: 10px;
+      padding: 14px 18px; background: var(--paper); cursor: pointer;
+      font-family: var(--serif); text-align: left;
+    }
+    .review-option-btn:hover { border-color: var(--ink2); }
+    .review-option-btn.disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
+    .opt-left { display: flex; flex-direction: column; gap: 3px; }
+    .opt-title { font-size: 15px; color: var(--ink); }
+    .opt-desc { font-size: 12px; font-family: var(--mono); color: var(--ink3); }
+    .opt-arrow { font-size: 16px; color: var(--ink3); }
+    .review-count-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink2); }
+    .review-count-row input[type=range] { flex: 1; accent-color: var(--ink); }
+    .review-count-val { font-family: var(--mono); font-size: 13px; color: var(--ink); min-width: 28px; text-align: right; }
+
+    /* 复习进行中 */
+    .review-session { display: none; }
+    .review-session.active { display: block; }
+    .review-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+    .review-prog-text { font-size: 12px; font-family: var(--mono); color: var(--ink3); letter-spacing: 0.04em; }
+    .btn-exit { background: none; border: 0.5px solid var(--border); border-radius: 6px; padding: 4px 12px; font-size: 12px; font-family: var(--mono); color: var(--ink3); cursor: pointer; }
+    .btn-exit:hover { background: var(--paper2); }
+    .prog-bar-wrap { height: 2px; background: var(--border2); border-radius: 1px; margin-bottom: 1.25rem; }
+    .prog-bar { height: 2px; background: var(--ink); border-radius: 1px; transition: width 0.3s; }
+
+    .review-card { border: 0.5px solid var(--border2); border-radius: 12px; padding: 2rem 1.5rem; min-height: 220px; text-align: center; background: var(--paper); margin-bottom: 1rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    .review-jp { font-size: 36px; font-weight: 500; letter-spacing: 0.06em; }
+    .review-reading { font-size: 16px; font-family: var(--mono); color: var(--ink3); display: none; }
+    .review-meaning { font-size: 15px; color: var(--ink2); display: none; }
+    .review-example { font-size: 13px; color: var(--ink3); font-style: italic; display: none; line-height: 1.7; border-left: 2px solid var(--border2); padding-left: 10px; text-align: left; max-width: 400px; }
+    .review-interval-hint { font-size: 11px; font-family: var(--mono); color: var(--ink3); display: none; margin-top: 4px; }
+
+    .review-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    .btn-reveal { background: var(--ink); color: var(--paper); border: none; border-radius: 6px; padding: 8px 28px; font-size: 14px; font-family: var(--serif); cursor: pointer; }
+    .btn-reveal:hover { opacity: 0.85; }
+    .grade-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .btn-grade { background: none; border: 0.5px solid var(--border2); border-radius: 6px; padding: 8px 0; font-family: var(--serif); font-size: 13px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 80px; }
+    .btn-grade:hover { border-color: var(--ink2); background: var(--paper2); }
+    .btn-grade.again { border-color: var(--red); color: var(--red); }
+    .btn-grade.hard { border-color: #B4740A; color: #B4740A; }
+    .btn-grade.good { border-color: var(--green); color: var(--green); }
+    .btn-grade.easy { border-color: #185FA5; color: #185FA5; }
+    .grade-next { font-size: 10px; font-family: var(--mono); opacity: 0.7; }
+
+    .review-finish { text-align: center; padding: 2.5rem 1rem; }
+    .finish-big { font-size: 28px; font-weight: 500; margin-bottom: 8px; }
+    .finish-sub { font-size: 13px; font-family: var(--mono); color: var(--ink3); line-height: 2; }
+
+    .empty-state { text-align: center; padding: 3rem 1rem; color: var(--ink3); line-height: 2; }
+    .chat-area { border: 0.5px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--paper); }
+    .chat-messages { padding: 1rem; min-height: 260px; max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 80%; font-size: 14px; line-height: 1.7; }
+    .msg.user { align-self: flex-end; background: var(--paper2); border: 0.5px solid var(--border); border-radius: 12px 12px 3px 12px; padding: 8px 14px; }
+    .msg.ai { align-self: flex-start; }
+    .msg.ai .vocab-highlight { background: var(--paper2); border-bottom: 1px solid var(--border2); padding: 0 2px; border-radius: 2px; }
+    .chat-input-row { display: flex; border-top: 0.5px solid var(--border); }
+    .chat-input-row input { flex: 1; border: none; background: var(--paper); padding: 10px 14px; font-family: var(--serif); font-size: 14px; color: var(--ink); }
+    .chat-input-row input:focus { outline: none; }
+    .chat-input-row button { background: none; border: none; border-left: 0.5px solid var(--border); padding: 0 16px; font-family: var(--mono); font-size: 12px; color: var(--ink2); cursor: pointer; }
+    .chat-input-row button:hover { background: var(--paper2); }
+    .vocab-hint { font-size: 12px; font-family: var(--mono); color: var(--ink3); margin-bottom: 1rem; line-height: 1.7; }
