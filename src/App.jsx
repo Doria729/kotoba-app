@@ -24,6 +24,21 @@ function getInitialWords() {
   }
 }
 
+function getInitialCfg() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('kotoba_cfg') || 'null');
+    return saved
+      ? {
+          endpoint: saved.endpoint || DEFAULT_CFG.endpoint,
+          model: saved.model || DEFAULT_CFG.model,
+          key: saved.key || '',
+        }
+      : DEFAULT_CFG;
+  } catch {
+    return DEFAULT_CFG;
+  }
+}
+
 function formatInterval(days) {
   if (days <= 1) return '1日後';
   if (days < 7) return `${days}日後`;
@@ -77,7 +92,7 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [reviewResult, setReviewResult] = useState(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
-  const [cfg, setCfg] = useState(DEFAULT_CFG);
+  const [cfg, setCfg] = useState(getInitialCfg);
   const [reviewCount, setReviewCount] = useState(20);
   const [wordInput, setWordInput] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -89,6 +104,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('kotoba_words', JSON.stringify(words));
   }, [words]);
+
+  useEffect(() => {
+    localStorage.setItem('kotoba_cfg', JSON.stringify(cfg));
+  }, [cfg]);
 
   useEffect(() => {
     if (!chatMessagesRef.current) return;
@@ -394,6 +413,8 @@ export default function App() {
           <br />
           ※ 换 Claude：endpoint 改为 https://api.anthropic.com/v1/messages，model 改为
           claude-haiku-4-5-20251001
+          <br />
+          ※ 这里输入的 key 只保存在当前浏览器本地，不会写进 Git 仓库
         </div>
       </div>
 

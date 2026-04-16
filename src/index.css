@@ -15,7 +15,12 @@
       --mono: 'DM Mono', monospace;
     }
     html, body, #root { min-height: 100%; }
-    body { background: var(--paper); }
+    body {
+      background: var(--paper);
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    input, textarea { font-size: 16px; }
     #app { font-family: var(--serif); color: var(--ink); max-width: 680px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
     .top-bar { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 0.5px solid var(--border2); padding-bottom: 0.75rem; margin-bottom: 1.5rem; }
     .app-title { font-size: 22px; font-weight: 500; letter-spacing: 0.08em; }
