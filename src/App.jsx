@@ -159,6 +159,9 @@ export default function App() {
   const [showHint, setShowHint] = useState(() => !getHintDismissed());
   const [story, setStory] = useState(null);
   const [isWritingStory, setIsWritingStory] = useState(false);
+  const [addDraft, setAddDraft] = useState(EMPTY_EDIT);
+  const [aiPreview, setAiPreview] = useState(false);
+  const [manualAdd, setManualAdd] = useState(false);
 
   const chatMessagesRef = useRef(null);
   const importInputRef = useRef(null);
@@ -202,11 +205,22 @@ export default function App() {
     return words.find((word) => word.id === item.id) || null;
   }, [session, words]);
 
-  function requireKey() {
-    if (cfg.key && cfg.key.trim()) return true;
+  const hasApiKey = Boolean(cfg.key && cfg.key.trim());
+  const formStarted = Boolean(
+    addDraft.word || addDraft.reading || addDraft.meaning || addDraft.example || addDraft.example_zh
+  );
+  const showAddForm = !hasApiKey || aiPreview || manualAdd || formStarted;
+
+  function openSettings() {
     setIsConfigOpen(true);
-    window.alert('请先在右上角 config 里填写 API key，再使用需要联网的功能。');
-    return false;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function resetAddForm() {
+    setAddDraft(EMPTY_EDIT);
+    setAiPreview(false);
+    setManualAdd(false);
+    setWordInput('');
   }
 
   function dismissHint() {
@@ -262,39 +276,82 @@ export default function App() {
       : data.content?.[0]?.text || '';
   }
 
-  async function handleAddWord() {
-    const word = normalizeWord(wordInput);
-    if (!word || isAdding) return;
-    if (!requireKey()) return;
+  function wordAlreadyExists(word) {
+    return words.some((item) => normalizeWord(item.word) === normalizeWord(word));
+  }
 
-    const exists = words.some((item) => normalizeWord(item.word) === word);
-    if (exists) {
+  function commitAddDraft() {
+    const word = normalizeWord(addDraft.word);
+    const reading = normalizeWord(addDraft.reading);
+    const meaning = normalizeWord(addDraft.meaning);
+    if (!word) {
+      window.alert('请填写单词。');
+      return;
+    }
+    if (!reading) {
+      window.alert('请填写读音（ひらがな）。');
+      return;
+    }
+    if (!meaning) {
+      window.alert('请填写中文释义。');
+      return;
+    }
+    if (wordAlreadyExists(word)) {
       window.alert(`「${word}」已经在单词帐里了。`);
       return;
     }
 
-    setWordInput('');
-    setIsAdding(true);
+    setWords((current) => [
+      {
+        id: Date.now(),
+        word,
+        reading,
+        meaning,
+        example: addDraft.example.trim(),
+        example_zh: addDraft.example_zh.trim(),
+        level: addDraft.level.trim() || '?',
+        pos: addDraft.pos.trim() || '?',
+        ...defaultSrsFields(),
+      },
+      ...current,
+    ]);
+    resetAddForm();
+  }
 
+  async function handleAddWord() {
+    const word = normalizeWord(wordInput);
+    if (!word || isAdding) return;
+
+    if (wordAlreadyExists(word)) {
+      window.alert(`「${word}」已经在单词帐里了。`);
+      return;
+    }
+
+    if (!hasApiKey) {
+      setAddDraft((current) => ({ ...current, word }));
+      setManualAdd(true);
+      return;
+    }
+
+    setIsAdding(true);
     try {
       const text = await callLLM([{ role: 'user', content: word }], DICTIONARY_SYSTEM);
       const info = parseJsonObject(text);
-
-      const newWord = {
-        id: Date.now(),
+      setAddDraft({
         word,
-        reading: info.reading || '?',
-        meaning: info.meaning || '?',
+        reading: info.reading || '',
+        meaning: info.meaning || '',
         example: info.example || '',
         example_zh: info.example_zh || info.example_en || '',
-        level: info.level || '?',
-        pos: info.pos || '?',
-        ...defaultSrsFields(),
-      };
-
-      setWords((current) => [newWord, ...current]);
+        pos: info.pos || '',
+        level: info.level || '',
+      });
+      setAiPreview(true);
+      setWordInput('');
     } catch (error) {
-      window.alert(`添加失败：${error.message}`);
+      window.alert(`自动补全失败：${error.message}。你可以改用手动添加。`);
+      setAddDraft((current) => ({ ...current, word }));
+      setManualAdd(true);
     } finally {
       setIsAdding(false);
     }
@@ -545,7 +602,7 @@ export default function App() {
   async function sendChat() {
     const text = chatInput.trim();
     if (!text || isChatting) return;
-    if (!requireKey()) return;
+    if (!hasApiKey) return;
 
     const userMessage = { id: `${Date.now()}-u`, role: 'user', content: text };
     setChatInput('');
@@ -582,7 +639,7 @@ export default function App() {
       window.alert('请先添加一些单词，再生成故事。');
       return;
     }
-    if (!requireKey()) return;
+    if (!hasApiKey) return;
 
     setIsWritingStory(true);
     const vocab = practiceWords.map((word) => `${word.word}（${word.meaning}）`).join('、');
@@ -629,7 +686,7 @@ export default function App() {
       {showHint && (
         <div className="onboarding-hint">
           <div>
-            先在右上角填写 API key，再把不会的单词存进单词帐。到期后去复习；也可以用这些词练对话，或生成一篇短故事。
+            不填 API key 也能手动添加单词、编辑和复习。如果要用对话练习或编故事，再点右上角 config 填写 key。
           </div>
           <button className="btn-exit" onClick={dismissHint}>
             知道了
@@ -688,19 +745,105 @@ export default function App() {
 
       {currentTab === 'vocab' && (
         <div>
-          <div className="add-word-row">
-            <input
-              value={wordInput}
-              placeholder="単語を入力… (e.g. 確認、儚い)"
-              onChange={(event) => setWordInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') handleAddWord();
-              }}
-            />
-            <button className="btn-primary" disabled={isAdding} onClick={handleAddWord}>
-              追加
-            </button>
-          </div>
+          {!showAddForm && (
+            <div className="add-word-row">
+              <input
+                value={wordInput}
+                placeholder="単語を入力… (e.g. 確認、儚い)"
+                onChange={(event) => setWordInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') handleAddWord();
+                }}
+              />
+              <button className="btn-primary" disabled={isAdding} onClick={handleAddWord}>
+                追加
+              </button>
+              <button
+                className="settings-btn"
+                onClick={() => {
+                  setAddDraft((current) => ({ ...current, word: normalizeWord(wordInput) || current.word }));
+                  setManualAdd(true);
+                }}
+              >
+                手动添加
+              </button>
+            </div>
+          )}
+          {showAddForm && (
+            <div className="add-form">
+              <div className="add-note">
+                {hasApiKey && aiPreview
+                  ? 'AI 已补全，请确认或修改后再保存。'
+                  : hasApiKey
+                    ? '手动填写读音和中文释义，再保存。'
+                    : '未填写 API key，请手动添加。填了 key 后可由 AI 自动补全。'}
+              </div>
+              <div className="edit-grid">
+                <label>
+                  単語
+                  <input
+                    value={addDraft.word}
+                    placeholder="確認"
+                    onChange={(event) => setAddDraft((current) => ({ ...current, word: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  読み（必填）
+                  <input
+                    value={addDraft.reading}
+                    placeholder="かくにん"
+                    onChange={(event) => setAddDraft((current) => ({ ...current, reading: event.target.value }))}
+                  />
+                </label>
+                <label className="edit-wide">
+                  中文释义（必填）
+                  <input
+                    value={addDraft.meaning}
+                    placeholder="确认；核实"
+                    onChange={(event) => setAddDraft((current) => ({ ...current, meaning: event.target.value }))}
+                  />
+                </label>
+                <label className="edit-wide">
+                  例句（可选）
+                  <input
+                    value={addDraft.example}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, example: event.target.value }))}
+                  />
+                </label>
+                <label className="edit-wide">
+                  例句中文（可选）
+                  <input
+                    value={addDraft.example_zh}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, example_zh: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  品詞（可选）
+                  <input
+                    value={addDraft.pos}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, pos: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  レベル（可选）
+                  <input
+                    value={addDraft.level}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, level: event.target.value }))}
+                  />
+                </label>
+                <div className="word-actions">
+                  <button className="btn-primary" onClick={commitAddDraft}>
+                    保存
+                  </button>
+                  {hasApiKey && (
+                    <button className="settings-btn" onClick={resetAddForm}>
+                      取消
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
           <div className="backup-row">
             <button className="settings-btn" onClick={exportWords} disabled={!words.length}>
               导出备份
@@ -1017,6 +1160,14 @@ export default function App() {
       {currentTab === 'chat' && (
         <div>
           <div className="vocab-hint">{vocabHint}</div>
+          {!hasApiKey ? (
+            <div className="key-needed">
+              <div>对话练习需要 API key。添加单词和复习可以照常使用；填好 key 后就能在这里和 AI 老师练习。</div>
+              <button type="button" className="settings-btn" onClick={openSettings}>
+                去填写
+              </button>
+            </div>
+          ) : (
           <div className="chat-area">
             <div className="chat-messages" ref={chatMessagesRef}>
               {chatMessages.map((message) => (
@@ -1037,12 +1188,22 @@ export default function App() {
               <button onClick={sendChat}>送信</button>
             </div>
           </div>
+          )}
         </div>
       )}
 
       {currentTab === 'story' && (
         <div>
           <div className="vocab-hint">{vocabHint}</div>
+          {!hasApiKey ? (
+            <div className="key-needed">
+              <div>编故事需要 API key。添加单词和复习可以照常使用；填好 key 后就能用今日单词生成短故事。</div>
+              <button type="button" className="settings-btn" onClick={openSettings}>
+                去填写
+              </button>
+            </div>
+          ) : (
+            <>
           <div className="story-actions">
             <button className="btn-primary" disabled={isWritingStory} onClick={generateStory}>
               {story ? '再生成一篇' : '用这些词写短故事'}
@@ -1063,6 +1224,8 @@ export default function App() {
               <br />
               上のボタンを押してください
             </div>
+          )}
+            </>
           )}
         </div>
       )}
