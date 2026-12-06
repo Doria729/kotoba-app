@@ -12,9 +12,29 @@ const GREETING = {
   content: '日本語で話しましょう。気軽に何でも話しかけてください。',
 };
 
+const VOCAB_COUNT = 5;
+
 const DICTIONARY_SYSTEM =
   '你是一个严格的日语字典API。只返回以下JSON，不要任何其他文字：' +
-  '{"reading":"ひらがな読み","meaning":"日语意思（简洁）","example":"自然な例文（日语）","example_en":"英文翻译","level":"N5/N4/N3/N2/N1/その他","pos":"品詞"}';
+  '{"reading":"ひらがな読み","meaning":"简体中文释义（简洁）","example":"自然な例文（日语）","example_zh":"例句的简体中文翻译","level":"N5/N4/N3/N2/N1/その他","pos":"品詞"}';
+
+const STORY_SYSTEM =
+  '你是日语老师。请用给定单词写一篇很短的日语小故事（约5到8句），自然用上尽量多的这些词，每个被用到的目标词用【】括起来。' +
+  '再给出对应的简体中文翻译，翻译里同样用【】标出对应词。只返回JSON，不要任何其他文字：' +
+  '{"story_ja":"日语故事","story_zh":"中文翻译"}';
+
+const EMPTY_EDIT = {
+  word: '',
+  reading: '',
+  meaning: '',
+  example: '',
+  example_zh: '',
+  pos: '',
+  level: '',
+};
+
+const WORDS_STORAGE_ERROR = '本地存储不可用或空间已满，单词变更未能保存，请先导出备份。';
+const CFG_STORAGE_ERROR = '本地存储不可用或空间已满，设置未能保存。';
 
 function getInitialWords() {
   try {
@@ -37,6 +57,32 @@ function getInitialCfg() {
   } catch {
     return DEFAULT_CFG;
   }
+}
+
+function getHintDismissed() {
+  try {
+    return localStorage.getItem('kotoba_hint_dismissed') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeWord(value) {
+  return String(value || '').trim();
+}
+
+function sanitizeTextField(value, fallback = '') {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed || fallback;
+}
+
+function sanitizeNumberField(value, fallback, min = 0) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min ? value : fallback;
+}
+
+function exampleTranslation(word) {
+  return word.example_zh || word.example_en || '';
 }
 
 function formatInterval(days) {
@@ -72,7 +118,7 @@ function calcPreviewIntervals(word) {
 }
 
 function renderHighlightedText(text) {
-  const parts = text.split(/(【.+?】)/g);
+  const parts = String(text || '').split(/(【.+?】)/g);
   return parts.map((part, index) => {
     const matched = part.match(/^【(.+)】$/);
     if (!matched) return <span key={`${part}-${index}`}>{part}</span>;
@@ -82,6 +128,29 @@ function renderHighlightedText(text) {
       </span>
     );
   });
+}
+
+function parseJsonObject(text) {
+  let jsonText = String(text || '').trim();
+  const matched = jsonText.match(/\{[\s\S]*\}/);
+  if (matched) jsonText = matched[0];
+  return JSON.parse(jsonText);
+}
+
+function pickPracticeWords(dueWords, words, count = VOCAB_COUNT) {
+  if (dueWords.length) return dueWords.slice(0, count);
+  return words.slice(0, count);
+}
+
+function defaultSrsFields() {
+  return {
+    addedAt: Date.now(),
+    nextReview: Date.now(),
+    interval: 0,
+    easeFactor: 2.5,
+    reviews: 0,
+    lapses: 0,
+  };
 }
 
 export default function App() {
@@ -98,15 +167,37 @@ export default function App() {
   const [chatInput, setChatInput] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const [isChatting, setIsChatting] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editDraft, setEditDraft] = useState(EMPTY_EDIT);
+  const [showHint, setShowHint] = useState(() => !getHintDismissed());
+  const [story, setStory] = useState(null);
+  const [isWritingStory, setIsWritingStory] = useState(false);
+  const [addDraft, setAddDraft] = useState(EMPTY_EDIT);
+  const [aiPreview, setAiPreview] = useState(false);
+  const [manualAdd, setManualAdd] = useState(false);
+  const [storageError, setStorageError] = useState('');
 
   const chatMessagesRef = useRef(null);
+  const importInputRef = useRef(null);
 
   useEffect(() => {
-    localStorage.setItem('kotoba_words', JSON.stringify(words));
+    try {
+      localStorage.setItem('kotoba_words', JSON.stringify(words));
+      setStorageError((current) => (current === WORDS_STORAGE_ERROR ? '' : current));
+    } catch (error) {
+      console.error('Failed to save kotoba_words:', error);
+      setStorageError(WORDS_STORAGE_ERROR);
+    }
   }, [words]);
 
   useEffect(() => {
-    localStorage.setItem('kotoba_cfg', JSON.stringify(cfg));
+    try {
+      localStorage.setItem('kotoba_cfg', JSON.stringify(cfg));
+      setStorageError((current) => (current === CFG_STORAGE_ERROR ? '' : current));
+    } catch (error) {
+      console.error('Failed to save kotoba_cfg:', error);
+      setStorageError(CFG_STORAGE_ERROR);
+    }
   }, [cfg]);
 
   useEffect(() => {
@@ -119,14 +210,19 @@ export default function App() {
     [words]
   );
 
+  const practiceWords = useMemo(
+    () => pickPracticeWords(dueWords, words, VOCAB_COUNT),
+    [dueWords, words]
+  );
+
   const vocabHint = useMemo(() => {
-    const hintWords = dueWords.length ? dueWords.slice(0, 4) : words.slice(0, 4);
-    if (!hintWords.length) return '単語帳が空です。';
-    const label = dueWords.length
-      ? `復習待ち ${dueWords.length} 語を優先して使います：`
-      : '全単語からランダムに：';
-    return `${label}${hintWords.map((word) => word.word).join('、')}`;
-  }, [dueWords, words]);
+    if (!practiceWords.length) return '単語帳が空です。先に単語を追加してください。';
+    const names = practiceWords.map((word) => word.word).join('、');
+    if (dueWords.length) {
+      return `復習待ち ${dueWords.length} 語を優先して使います（最大${VOCAB_COUNT}語）：${names}`;
+    }
+    return `最近追加した単語を使います（最大${VOCAB_COUNT}語）：${names}`;
+  }, [practiceWords, dueWords.length]);
 
   const currentReviewWord = useMemo(() => {
     if (!session || session.finished) return null;
@@ -135,6 +231,33 @@ export default function App() {
     return words.find((word) => word.id === item.id) || null;
   }, [session, words]);
 
+  const hasApiKey = Boolean(cfg.key && cfg.key.trim());
+  const formStarted = Boolean(
+    addDraft.word || addDraft.reading || addDraft.meaning || addDraft.example || addDraft.example_zh
+  );
+  const showAddForm = !hasApiKey || aiPreview || manualAdd || formStarted;
+
+  function openSettings() {
+    setIsConfigOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function resetAddForm() {
+    setAddDraft(EMPTY_EDIT);
+    setAiPreview(false);
+    setManualAdd(false);
+    setWordInput('');
+  }
+
+  function dismissHint() {
+    setShowHint(false);
+    try {
+      localStorage.setItem('kotoba_hint_dismissed', '1');
+    } catch {
+      // ignore quota or private-mode failures
+    }
+  }
+
   async function callLLM(messages, system) {
     const isOpenRouter = cfg.endpoint.includes('openrouter.ai');
     const headers = { 'Content-Type': 'application/json' };
@@ -142,18 +265,18 @@ export default function App() {
 
     if (isOpenRouter) {
       headers.Authorization = `Bearer ${cfg.key}`;
-      headers['HTTP-Referer'] = 'https://kotoba.app';
+      headers['HTTP-Referer'] = 'https://kotoba-app-bice.vercel.app';
       headers['X-Title'] = 'kotoba';
       body = {
         model: cfg.model,
         messages: [{ role: 'system', content: system }, ...messages],
-        max_tokens: 600,
+        max_tokens: 800,
       };
     } else {
       headers['anthropic-version'] = '2023-06-01';
       headers['anthropic-dangerous-direct-browser-access'] = 'true';
       if (cfg.key) headers['x-api-key'] = cfg.key;
-      body = { model: cfg.model, max_tokens: 600, system, messages };
+      body = { model: cfg.model, max_tokens: 800, system, messages };
     }
 
     const response = await fetch(cfg.endpoint, {
@@ -168,7 +291,7 @@ export default function App() {
         const error = await response.json();
         message = error.error?.message || message;
       } catch {
-        // ignore JSON parse errors and keep fallback message
+        // keep fallback message
       }
       throw new Error(message);
     }
@@ -179,43 +302,245 @@ export default function App() {
       : data.content?.[0]?.text || '';
   }
 
-  async function handleAddWord() {
-    const word = wordInput.trim();
-    if (!word || isAdding) return;
+  function wordAlreadyExists(word) {
+    return words.some((item) => normalizeWord(item.word) === normalizeWord(word));
+  }
 
-    setWordInput('');
-    setIsAdding(true);
+  function commitAddDraft() {
+    const word = normalizeWord(addDraft.word);
+    const reading = normalizeWord(addDraft.reading);
+    const meaning = normalizeWord(addDraft.meaning);
+    if (!word) {
+      window.alert('请填写单词。');
+      return;
+    }
+    if (!reading) {
+      window.alert('请填写读音（ひらがな）。');
+      return;
+    }
+    if (!meaning) {
+      window.alert('请填写中文释义。');
+      return;
+    }
+    if (wordAlreadyExists(word)) {
+      window.alert(`「${word}」已经在单词帐里了。`);
+      return;
+    }
 
-    try {
-      const text = await callLLM([{ role: 'user', content: word }], DICTIONARY_SYSTEM);
-      let jsonText = text.trim();
-      const matched = jsonText.match(/\{[\s\S]*?\}/);
-      if (matched) jsonText = matched[0];
-      const info = JSON.parse(jsonText);
-
-      const newWord = {
+    setWords((current) => [
+      {
         id: Date.now(),
         word,
-        reading: info.reading || '?',
-        meaning: info.meaning || '?',
-        example: info.example || '',
-        example_en: info.example_en || '',
-        level: info.level || '?',
-        pos: info.pos || '?',
-        addedAt: Date.now(),
-        nextReview: Date.now(),
-        interval: 0,
-        easeFactor: 2.5,
-        reviews: 0,
-        lapses: 0,
-      };
+        reading,
+        meaning,
+        example: addDraft.example.trim(),
+        example_zh: addDraft.example_zh.trim(),
+        level: addDraft.level.trim() || '?',
+        pos: addDraft.pos.trim() || '?',
+        ...defaultSrsFields(),
+      },
+      ...current,
+    ]);
+    resetAddForm();
+  }
 
-      setWords((current) => [newWord, ...current]);
+  async function handleAddWord() {
+    const word = normalizeWord(wordInput);
+    if (!word || isAdding) return;
+
+    if (wordAlreadyExists(word)) {
+      window.alert(`「${word}」已经在单词帐里了。`);
+      return;
+    }
+
+    if (!hasApiKey) {
+      setAddDraft((current) => ({ ...current, word }));
+      setManualAdd(true);
+      return;
+    }
+
+    setIsAdding(true);
+    try {
+      const text = await callLLM([{ role: 'user', content: word }], DICTIONARY_SYSTEM);
+      const info = parseJsonObject(text);
+      setAddDraft({
+        word,
+        reading: info.reading || '',
+        meaning: info.meaning || '',
+        example: info.example || '',
+        example_zh: info.example_zh || info.example_en || '',
+        pos: info.pos || '',
+        level: info.level || '',
+      });
+      setAiPreview(true);
+      setWordInput('');
     } catch (error) {
-      window.alert(`添加失败：${error.message}`);
+      window.alert(`自动补全失败：${error.message}。你可以改用手动添加。`);
+      setAddDraft((current) => ({ ...current, word }));
+      setManualAdd(true);
     } finally {
       setIsAdding(false);
     }
+  }
+
+  function startEdit(word) {
+    setEditingId(word.id);
+    setEditDraft({
+      word: word.word || '',
+      reading: word.reading || '',
+      meaning: word.meaning || '',
+      example: word.example || '',
+      example_zh: exampleTranslation(word),
+      pos: word.pos || '',
+      level: word.level || '',
+    });
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditDraft(EMPTY_EDIT);
+  }
+
+  function saveEdit() {
+    const nextWord = normalizeWord(editDraft.word);
+    if (!nextWord) {
+      window.alert('单词不能为空。');
+      return;
+    }
+
+    const duplicate = words.some(
+      (item) => item.id !== editingId && normalizeWord(item.word) === nextWord
+    );
+    if (duplicate) {
+      window.alert(`「${nextWord}」已经在单词帐里了。`);
+      return;
+    }
+
+    setWords((current) =>
+      current.map((item) =>
+        item.id === editingId
+          ? {
+              ...item,
+              word: nextWord,
+              reading: editDraft.reading.trim(),
+              meaning: editDraft.meaning.trim(),
+              example: editDraft.example.trim(),
+              example_zh: editDraft.example_zh.trim(),
+              pos: editDraft.pos.trim(),
+              level: editDraft.level.trim(),
+            }
+          : item
+      )
+    );
+    cancelEdit();
+  }
+
+  function deleteWord(word) {
+    if (!window.confirm(`确定删除「${word.word}」吗？`)) return;
+    setWords((current) => current.filter((item) => item.id !== word.id));
+    setSession((current) => {
+      if (!current) return null;
+      let removedBeforeIdx = 0;
+      let removedAtIdx = false;
+      const nextQueue = [];
+      current.queue.forEach((item, index) => {
+        if (item.id === word.id) {
+          if (index < current.idx) removedBeforeIdx += 1;
+          if (index === current.idx) removedAtIdx = true;
+        } else {
+          nextQueue.push(item);
+        }
+      });
+      const nextIdx = current.idx - removedBeforeIdx;
+      if (!nextQueue.length || nextIdx >= nextQueue.length) return null;
+      return {
+        ...current,
+        queue: nextQueue,
+        idx: nextIdx,
+        revealed: removedAtIdx ? false : current.revealed,
+      };
+    });
+    if (editingId === word.id) cancelEdit();
+  }
+
+  function exportWords() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const blob = new Blob([JSON.stringify(words, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `kotoba-words-${stamp}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function importWords(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        const list = Array.isArray(parsed) ? parsed : parsed?.words;
+        if (!Array.isArray(list)) {
+          throw new Error('文件格式不对，需要单词数组，或 { "words": [...] }');
+        }
+
+        const now = Date.now();
+        const existing = new Set(words.map((item) => normalizeWord(item.word)));
+        const usedIds = new Set(words.map((item) => item.id));
+        let nextGeneratedId = now;
+        const additions = [];
+        let validCount = 0;
+
+        for (const item of list) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const word = typeof item.word === 'string' ? normalizeWord(item.word) : '';
+          if (!word) continue;
+
+          validCount += 1;
+          if (existing.has(word)) continue;
+
+          let id =
+            (typeof item.id === 'number' && Number.isFinite(item.id)) ||
+            (typeof item.id === 'string' && item.id.trim())
+              ? item.id
+              : nextGeneratedId++;
+          while (usedIds.has(id)) {
+            id = nextGeneratedId++;
+          }
+
+          usedIds.add(id);
+          existing.add(word);
+          additions.push({
+            id,
+            word,
+            reading: sanitizeTextField(item.reading, '?'),
+            meaning: sanitizeTextField(item.meaning, '?'),
+            example: sanitizeTextField(item.example, ''),
+            example_zh: sanitizeTextField(item.example_zh) || sanitizeTextField(item.example_en),
+            level: sanitizeTextField(item.level, '?'),
+            pos: sanitizeTextField(item.pos, '?'),
+            addedAt: sanitizeNumberField(item.addedAt, now, 1),
+            nextReview: sanitizeNumberField(item.nextReview, now, 1),
+            interval: sanitizeNumberField(item.interval, 0, 0),
+            easeFactor: sanitizeNumberField(item.easeFactor, 2.5, 1.3),
+            reviews: sanitizeNumberField(item.reviews, 0, 0),
+            lapses: sanitizeNumberField(item.lapses, 0, 0),
+          });
+        }
+
+        if (additions.length) {
+          setWords((current) => [...additions, ...current]);
+        }
+        window.alert(`导入完成：新增 ${additions.length} 个，跳过重复 ${validCount - additions.length} 个。`);
+      } catch (error) {
+        window.alert(`导入失败：${error.message}`);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
   }
 
   function switchTab(tab) {
@@ -334,6 +659,7 @@ export default function App() {
   async function sendChat() {
     const text = chatInput.trim();
     if (!text || isChatting) return;
+    if (!hasApiKey) return;
 
     const userMessage = { id: `${Date.now()}-u`, role: 'user', content: text };
     setChatInput('');
@@ -341,8 +667,7 @@ export default function App() {
     setChatMessages((current) => [...current, userMessage, { id: `${Date.now()}-l`, role: 'loading', content: '…' }]);
     setChatHistory((current) => [...current, { role: 'user', content: text }]);
 
-    const sourceWords = dueWords.length ? dueWords.slice(0, 5) : words.slice(0, 5);
-    const vocab = sourceWords.map((word) => `${word.word}（${word.meaning}）`).join('、');
+    const vocab = practiceWords.map((word) => `${word.word}（${word.meaning}）`).join('、');
     const system =
       'あなたは日本語会話練習の先生です。自然で温かみのある日本語で返答してください。' +
       `できれば以下の単語を一つ自然に使い【】で囲んでください：${vocab || 'なし'}。返答は3〜4文以内で。`;
@@ -365,9 +690,40 @@ export default function App() {
     }
   }
 
+  async function generateStory() {
+    if (isWritingStory) return;
+    if (!practiceWords.length) {
+      window.alert('请先添加一些单词，再生成故事。');
+      return;
+    }
+    if (!hasApiKey) return;
+
+    setIsWritingStory(true);
+    const vocab = practiceWords.map((word) => `${word.word}（${word.meaning}）`).join('、');
+
+    try {
+      const text = await callLLM(
+        [{ role: 'user', content: `请用这些单词写故事：${vocab}` }],
+        STORY_SYSTEM
+      );
+      const info = parseJsonObject(text);
+      setStory({
+        story_ja: info.story_ja || '',
+        story_zh: info.story_zh || '',
+        words: practiceWords.map((word) => word.word),
+      });
+    } catch (error) {
+      window.alert(`生成故事失败：${error.message}`);
+    } finally {
+      setIsWritingStory(false);
+    }
+  }
+
   const intervals = currentReviewWord ? calcPreviewIntervals(currentReviewWord) : null;
-  const reviewProgress = session ? `${session.idx} / ${session.queue.length}` : '';
-  const reviewProgressWidth = session ? `${(session.idx / session.queue.length) * 100}%` : '0%';
+  const reviewProgress = session ? `${session.idx + 1} / ${session.queue.length}` : '';
+  const reviewProgressWidth = session
+    ? `${((session.idx + 1) / session.queue.length) * 100}%`
+    : '0%';
   const dueDescription = dueWords.length
     ? `${dueWords.length} 語が復習待ち`
     : '今日はすべて完了です';
@@ -383,6 +739,26 @@ export default function App() {
           ⚙ config
         </button>
       </div>
+
+      {showHint && (
+        <div className="onboarding-hint">
+          <div>
+            不填 API key 也能手动添加单词、编辑和复习。如果要用对话练习或编故事，再点右上角 config 填写 key。
+          </div>
+          <button className="btn-exit" onClick={dismissHint}>
+            知道了
+          </button>
+        </div>
+      )}
+
+      {storageError && (
+        <div className="onboarding-hint" role="alert" style={{ borderColor: 'var(--red)', color: 'var(--red)' }}>
+          <div>{storageError}</div>
+          <button className="btn-exit" onClick={() => setStorageError('')}>
+            知道了
+          </button>
+        </div>
+      )}
 
       <div className={`config-panel ${isConfigOpen ? 'open' : ''}`}>
         <div className="config-row">
@@ -409,7 +785,7 @@ export default function App() {
           />
         </div>
         <div style={{ fontSize: '11px', color: 'var(--red)', marginTop: '8px', fontFamily: 'var(--mono)' }}>
-          ※ 默认 Nvidia Nemotron 免费模型
+          ※ 默认 Nvidia Nemotron 免费模型，可到 openrouter.ai 申请 key
           <br />
           ※ 换 Claude：endpoint 改为 https://api.anthropic.com/v1/messages，model 改为
           claude-haiku-4-5-20251001
@@ -428,22 +804,126 @@ export default function App() {
         <button className={`nav-btn ${currentTab === 'chat' ? 'active' : ''}`} onClick={() => switchTab('chat')}>
           会話
         </button>
+        <button className={`nav-btn ${currentTab === 'story' ? 'active' : ''}`} onClick={() => switchTab('story')}>
+          物語
+        </button>
       </div>
 
       {currentTab === 'vocab' && (
         <div>
-          <div className="add-word-row">
-            <input
-              value={wordInput}
-              placeholder="単語を入力… (e.g. 確認、儚い)"
-              onChange={(event) => setWordInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') handleAddWord();
-              }}
-            />
-            <button className="btn-primary" disabled={isAdding} onClick={handleAddWord}>
-              追加
+          {!showAddForm && (
+            <div className="add-word-row">
+              <input
+                value={wordInput}
+                placeholder="単語を入力… (e.g. 確認、儚い)"
+                onChange={(event) => setWordInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') handleAddWord();
+                }}
+              />
+              <button className="btn-primary" disabled={isAdding} onClick={handleAddWord}>
+                追加
+              </button>
+              <button
+                className="settings-btn"
+                onClick={() => {
+                  setAddDraft((current) => ({ ...current, word: normalizeWord(wordInput) || current.word }));
+                  setManualAdd(true);
+                }}
+              >
+                手动添加
+              </button>
+            </div>
+          )}
+          {showAddForm && (
+            <div className="add-form">
+              <div className="add-note">
+                {hasApiKey && aiPreview
+                  ? 'AI 已补全，请确认或修改后再保存。'
+                  : hasApiKey
+                    ? '手动填写读音和中文释义，再保存。'
+                    : '未填写 API key，请手动添加。填了 key 后可由 AI 自动补全。'}
+              </div>
+              <div className="edit-grid">
+                <label>
+                  単語
+                  <input
+                    value={addDraft.word}
+                    placeholder="確認"
+                    onChange={(event) => setAddDraft((current) => ({ ...current, word: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  読み（必填）
+                  <input
+                    value={addDraft.reading}
+                    placeholder="かくにん"
+                    onChange={(event) => setAddDraft((current) => ({ ...current, reading: event.target.value }))}
+                  />
+                </label>
+                <label className="edit-wide">
+                  中文释义（必填）
+                  <input
+                    value={addDraft.meaning}
+                    placeholder="确认；核实"
+                    onChange={(event) => setAddDraft((current) => ({ ...current, meaning: event.target.value }))}
+                  />
+                </label>
+                <label className="edit-wide">
+                  例句（可选）
+                  <input
+                    value={addDraft.example}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, example: event.target.value }))}
+                  />
+                </label>
+                <label className="edit-wide">
+                  例句中文（可选）
+                  <input
+                    value={addDraft.example_zh}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, example_zh: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  品詞（可选）
+                  <input
+                    value={addDraft.pos}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, pos: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  レベル（可选）
+                  <input
+                    value={addDraft.level}
+                    onChange={(event) => setAddDraft((current) => ({ ...current, level: event.target.value }))}
+                  />
+                </label>
+                <div className="word-actions">
+                  <button className="btn-primary" onClick={commitAddDraft}>
+                    保存
+                  </button>
+                  {hasApiKey && (
+                    <button className="settings-btn" onClick={resetAddForm}>
+                      取消
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="backup-row">
+            <button className="settings-btn" onClick={exportWords} disabled={!words.length}>
+              导出备份
             </button>
+            <button className="settings-btn" onClick={() => importInputRef.current?.click()}>
+              导入备份
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={importWords}
+            />
           </div>
           {isAdding && <div className="loading-line">— LLM で情報を生成中…</div>}
           <div id="wordList">
@@ -458,31 +938,123 @@ export default function App() {
                 const due = Number(word.nextReview) <= Date.now();
                 const daysLeft = due ? 0 : Math.ceil((word.nextReview - Date.now()) / 86400000);
                 const label = word.interval === 0 ? '新規' : due ? '復習待ち' : `${daysLeft}日後`;
+                const translation = exampleTranslation(word);
+                const isEditing = editingId === word.id;
                 return (
                   <div key={word.id} className="word-card">
                     <span className={`word-due ${due || word.interval === 0 ? '' : 'ok'}`}>{label}</span>
-                    <div className="word-main">
-                      <span className="word-jp">{word.word}</span>
-                      <span className="word-reading">{word.reading}</span>
-                    </div>
-                    <div className="word-meaning">{word.meaning}</div>
-                    {word.example && (
-                      <div className="word-example">
-                        {word.example}
-                        <br />
-                        <span style={{ opacity: 0.7 }}>{word.example_en}</span>
+                    {isEditing ? (
+                      <div className="edit-grid">
+                        <label>
+                          単語
+                          <input
+                            value={editDraft.word}
+                            onChange={(event) =>
+                              setEditDraft((current) => ({ ...current, word: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <label>
+                          読み
+                          <input
+                            value={editDraft.reading}
+                            onChange={(event) =>
+                              setEditDraft((current) => ({ ...current, reading: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <label className="edit-wide">
+                          中文释义
+                          <input
+                            value={editDraft.meaning}
+                            onChange={(event) =>
+                              setEditDraft((current) => ({ ...current, meaning: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <label className="edit-wide">
+                          例句
+                          <input
+                            value={editDraft.example}
+                            onChange={(event) =>
+                              setEditDraft((current) => ({ ...current, example: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <label className="edit-wide">
+                          例句中文
+                          <input
+                            value={editDraft.example_zh}
+                            onChange={(event) =>
+                              setEditDraft((current) => ({ ...current, example_zh: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <label>
+                          品詞
+                          <input
+                            value={editDraft.pos}
+                            onChange={(event) =>
+                              setEditDraft((current) => ({ ...current, pos: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <label>
+                          レベル
+                          <input
+                            value={editDraft.level}
+                            onChange={(event) =>
+                              setEditDraft((current) => ({ ...current, level: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <div className="word-actions">
+                          <button className="btn-primary" onClick={saveEdit}>
+                            保存
+                          </button>
+                          <button className="settings-btn" onClick={cancelEdit}>
+                            取消
+                          </button>
+                        </div>
                       </div>
+                    ) : (
+                      <>
+                        <div className="word-main">
+                          <span className="word-jp">{word.word}</span>
+                          <span className="word-reading">{word.reading}</span>
+                        </div>
+                        <div className="word-meaning">{word.meaning}</div>
+                        {word.example && (
+                          <div className="word-example">
+                            {word.example}
+                            {translation && (
+                              <>
+                                <br />
+                                <span style={{ opacity: 0.7 }}>{translation}</span>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        <div style={{ marginTop: '8px' }}>
+                          <span className="tag">{word.pos}</span>
+                          <span className="tag">{word.level}</span>
+                          <span className="tag">×{word.reviews}</span>
+                          {!!word.lapses && (
+                            <span className="tag" style={{ color: 'var(--red)' }}>
+                              ✗{word.lapses}
+                            </span>
+                          )}
+                        </div>
+                        <div className="word-actions">
+                          <button className="text-btn" onClick={() => startEdit(word)}>
+                            编辑
+                          </button>
+                          <button className="text-btn danger" onClick={() => deleteWord(word)}>
+                            删除
+                          </button>
+                        </div>
+                      </>
                     )}
-                    <div style={{ marginTop: '8px' }}>
-                      <span className="tag">{word.pos}</span>
-                      <span className="tag">{word.level}</span>
-                      <span className="tag">×{word.reviews}</span>
-                      {!!word.lapses && (
-                        <span className="tag" style={{ color: 'var(--red)' }}>
-                          ✗{word.lapses}
-                        </span>
-                      )}
-                    </div>
                   </div>
                 );
               })
@@ -493,7 +1065,7 @@ export default function App() {
 
       {currentTab === 'review' && (
         <div>
-          {!session && !reviewResult && (
+          {(!session || !currentReviewWord) && !reviewResult && (
             <div className="review-home">
               <div className="review-stat-row">
                 <div className="stat-card">
@@ -577,8 +1149,12 @@ export default function App() {
                 {currentReviewWord.example && (
                   <div className="review-example" style={{ display: session.revealed ? 'block' : 'none' }}>
                     {currentReviewWord.example}
-                    <br />
-                    <span style={{ opacity: 0.7 }}>{currentReviewWord.example_en}</span>
+                    {exampleTranslation(currentReviewWord) && (
+                      <>
+                        <br />
+                        <span style={{ opacity: 0.7 }}>{exampleTranslation(currentReviewWord)}</span>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -649,27 +1225,76 @@ export default function App() {
 
       {currentTab === 'chat' && (
         <div>
-          <div className="vocab-hint">{vocabHint}</div>
-          <div className="chat-area">
-            <div className="chat-messages" ref={chatMessagesRef}>
-              {chatMessages.map((message) => (
-                <div key={message.id} className={`msg ${message.role === 'user' ? 'user' : 'ai'}`}>
-                  {message.role === 'assistant' ? renderHighlightedText(message.content) : message.content}
+          {!hasApiKey ? (
+            <div className="key-needed">
+              <div>对话练习需要 API key。添加单词和复习可以照常使用；填好 key 后就能在这里和 AI 老师练习。</div>
+              <button type="button" className="settings-btn" onClick={openSettings}>
+                去填写
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="vocab-hint">{vocabHint}</div>
+              <div className="chat-area">
+                <div className="chat-messages" ref={chatMessagesRef}>
+                  {chatMessages.map((message) => (
+                    <div key={message.id} className={`msg ${message.role === 'user' ? 'user' : 'ai'}`}>
+                      {message.role === 'assistant' ? renderHighlightedText(message.content) : message.content}
+                    </div>
+                  ))}
                 </div>
-              ))}
+                <div className="chat-input-row">
+                  <input
+                    value={chatInput}
+                    placeholder="メッセージを入力…"
+                    onChange={(event) => setChatInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') sendChat();
+                    }}
+                  />
+                  <button onClick={sendChat}>送信</button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {currentTab === 'story' && (
+        <div>
+          {!hasApiKey ? (
+            <div className="key-needed">
+              <div>编故事需要 API key。添加单词和复习可以照常使用；填好 key 后就能用今日单词生成短故事。</div>
+              <button type="button" className="settings-btn" onClick={openSettings}>
+                去填写
+              </button>
             </div>
-            <div className="chat-input-row">
-              <input
-                value={chatInput}
-                placeholder="メッセージを入力…"
-                onChange={(event) => setChatInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') sendChat();
-                }}
-              />
-              <button onClick={sendChat}>送信</button>
-            </div>
-          </div>
+          ) : (
+            <>
+              <div className="vocab-hint">{vocabHint}</div>
+              <div className="story-actions">
+                <button className="btn-primary" disabled={isWritingStory} onClick={generateStory}>
+                  {story ? '再生成一篇' : '用这些词写短故事'}
+                </button>
+              </div>
+              {isWritingStory && <div className="loading-line">— 物語を書いています…</div>}
+              {story && (
+                <div className="story-card">
+                  <div className="story-label">日本語</div>
+                  <div className="story-ja">{renderHighlightedText(story.story_ja)}</div>
+                  <div className="story-label">中文</div>
+                  <div className="story-zh">{renderHighlightedText(story.story_zh)}</div>
+                </div>
+              )}
+              {!story && !isWritingStory && (
+                <div className="empty-state">
+                  今日の単語で短い物語を作ります
+                  <br />
+                  上のボタンを押してください
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
