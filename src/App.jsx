@@ -33,6 +33,9 @@ const EMPTY_EDIT = {
   level: '',
 };
 
+const WORDS_STORAGE_ERROR = '本地存储不可用或空间已满，单词变更未能保存，请先导出备份。';
+const CFG_STORAGE_ERROR = '本地存储不可用或空间已满，设置未能保存。';
+
 function getInitialWords() {
   try {
     return JSON.parse(localStorage.getItem('kotoba_words') || '[]');
@@ -66,6 +69,16 @@ function getHintDismissed() {
 
 function normalizeWord(value) {
   return String(value || '').trim();
+}
+
+function sanitizeTextField(value, fallback = '') {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed || fallback;
+}
+
+function sanitizeNumberField(value, fallback, min = 0) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min ? value : fallback;
 }
 
 function exampleTranslation(word) {
@@ -162,16 +175,29 @@ export default function App() {
   const [addDraft, setAddDraft] = useState(EMPTY_EDIT);
   const [aiPreview, setAiPreview] = useState(false);
   const [manualAdd, setManualAdd] = useState(false);
+  const [storageError, setStorageError] = useState('');
 
   const chatMessagesRef = useRef(null);
   const importInputRef = useRef(null);
 
   useEffect(() => {
-    localStorage.setItem('kotoba_words', JSON.stringify(words));
+    try {
+      localStorage.setItem('kotoba_words', JSON.stringify(words));
+      setStorageError((current) => (current === WORDS_STORAGE_ERROR ? '' : current));
+    } catch (error) {
+      console.error('Failed to save kotoba_words:', error);
+      setStorageError(WORDS_STORAGE_ERROR);
+    }
   }, [words]);
 
   useEffect(() => {
-    localStorage.setItem('kotoba_cfg', JSON.stringify(cfg));
+    try {
+      localStorage.setItem('kotoba_cfg', JSON.stringify(cfg));
+      setStorageError((current) => (current === CFG_STORAGE_ERROR ? '' : current));
+    } catch (error) {
+      console.error('Failed to save kotoba_cfg:', error);
+      setStorageError(CFG_STORAGE_ERROR);
+    }
   }, [cfg]);
 
   useEffect(() => {
@@ -412,6 +438,28 @@ export default function App() {
   function deleteWord(word) {
     if (!window.confirm(`确定删除「${word.word}」吗？`)) return;
     setWords((current) => current.filter((item) => item.id !== word.id));
+    setSession((current) => {
+      if (!current) return null;
+      let removedBeforeIdx = 0;
+      let removedAtIdx = false;
+      const nextQueue = [];
+      current.queue.forEach((item, index) => {
+        if (item.id === word.id) {
+          if (index < current.idx) removedBeforeIdx += 1;
+          if (index === current.idx) removedAtIdx = true;
+        } else {
+          nextQueue.push(item);
+        }
+      });
+      const nextIdx = current.idx - removedBeforeIdx;
+      if (!nextQueue.length || nextIdx >= nextQueue.length) return null;
+      return {
+        ...current,
+        queue: nextQueue,
+        idx: nextIdx,
+        revealed: removedAtIdx ? false : current.revealed,
+      };
+    });
     if (editingId === word.id) cancelEdit();
   }
 
@@ -435,50 +483,59 @@ export default function App() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || ''));
-        const list = Array.isArray(parsed) ? parsed : parsed.words;
+        const list = Array.isArray(parsed) ? parsed : parsed?.words;
         if (!Array.isArray(list)) {
           throw new Error('文件格式不对，需要单词数组，或 { "words": [...] }');
         }
 
-        const incoming = list
-          .map((item, index) => {
-            const word = normalizeWord(item?.word);
-            if (!word) return null;
-            return {
-              id: item.id ?? Date.now() + index,
-              word,
-              reading: item.reading || '?',
-              meaning: item.meaning || '?',
-              example: item.example || '',
-              example_zh: item.example_zh || item.example_en || '',
-              level: item.level || '?',
-              pos: item.pos || '?',
-              addedAt: item.addedAt || Date.now(),
-              nextReview: item.nextReview || Date.now(),
-              interval: item.interval ?? 0,
-              easeFactor: item.easeFactor ?? 2.5,
-              reviews: item.reviews ?? 0,
-              lapses: item.lapses ?? 0,
-            };
-          })
-          .filter(Boolean);
-
+        const now = Date.now();
         const existing = new Set(words.map((item) => normalizeWord(item.word)));
         const usedIds = new Set(words.map((item) => item.id));
-        const additions = incoming
-          .filter((item) => !existing.has(normalizeWord(item.word)))
-          .map((item, index) => {
-            let id = item.id;
-            if (usedIds.has(id)) id = Date.now() + index;
-            usedIds.add(id);
-            existing.add(normalizeWord(item.word));
-            return { ...item, id };
+        let nextGeneratedId = now;
+        const additions = [];
+        let validCount = 0;
+
+        for (const item of list) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const word = typeof item.word === 'string' ? normalizeWord(item.word) : '';
+          if (!word) continue;
+
+          validCount += 1;
+          if (existing.has(word)) continue;
+
+          let id =
+            (typeof item.id === 'number' && Number.isFinite(item.id)) ||
+            (typeof item.id === 'string' && item.id.trim())
+              ? item.id
+              : nextGeneratedId++;
+          while (usedIds.has(id)) {
+            id = nextGeneratedId++;
+          }
+
+          usedIds.add(id);
+          existing.add(word);
+          additions.push({
+            id,
+            word,
+            reading: sanitizeTextField(item.reading, '?'),
+            meaning: sanitizeTextField(item.meaning, '?'),
+            example: sanitizeTextField(item.example, ''),
+            example_zh: sanitizeTextField(item.example_zh) || sanitizeTextField(item.example_en),
+            level: sanitizeTextField(item.level, '?'),
+            pos: sanitizeTextField(item.pos, '?'),
+            addedAt: sanitizeNumberField(item.addedAt, now, 1),
+            nextReview: sanitizeNumberField(item.nextReview, now, 1),
+            interval: sanitizeNumberField(item.interval, 0, 0),
+            easeFactor: sanitizeNumberField(item.easeFactor, 2.5, 1.3),
+            reviews: sanitizeNumberField(item.reviews, 0, 0),
+            lapses: sanitizeNumberField(item.lapses, 0, 0),
           });
+        }
 
         if (additions.length) {
           setWords((current) => [...additions, ...current]);
         }
-        window.alert(`导入完成：新增 ${additions.length} 个，跳过重复 ${incoming.length - additions.length} 个。`);
+        window.alert(`导入完成：新增 ${additions.length} 个，跳过重复 ${validCount - additions.length} 个。`);
       } catch (error) {
         window.alert(`导入失败：${error.message}`);
       }
@@ -689,6 +746,15 @@ export default function App() {
             不填 API key 也能手动添加单词、编辑和复习。如果要用对话练习或编故事，再点右上角 config 填写 key。
           </div>
           <button className="btn-exit" onClick={dismissHint}>
+            知道了
+          </button>
+        </div>
+      )}
+
+      {storageError && (
+        <div className="onboarding-hint" role="alert" style={{ borderColor: 'var(--red)', color: 'var(--red)' }}>
+          <div>{storageError}</div>
+          <button className="btn-exit" onClick={() => setStorageError('')}>
             知道了
           </button>
         </div>
@@ -999,7 +1065,7 @@ export default function App() {
 
       {currentTab === 'review' && (
         <div>
-          {!session && !reviewResult && (
+          {(!session || !currentReviewWord) && !reviewResult && (
             <div className="review-home">
               <div className="review-stat-row">
                 <div className="stat-card">
@@ -1159,7 +1225,6 @@ export default function App() {
 
       {currentTab === 'chat' && (
         <div>
-          <div className="vocab-hint">{vocabHint}</div>
           {!hasApiKey ? (
             <div className="key-needed">
               <div>对话练习需要 API key。添加单词和复习可以照常使用；填好 key 后就能在这里和 AI 老师练习。</div>
@@ -1168,33 +1233,35 @@ export default function App() {
               </button>
             </div>
           ) : (
-          <div className="chat-area">
-            <div className="chat-messages" ref={chatMessagesRef}>
-              {chatMessages.map((message) => (
-                <div key={message.id} className={`msg ${message.role === 'user' ? 'user' : 'ai'}`}>
-                  {message.role === 'assistant' ? renderHighlightedText(message.content) : message.content}
+            <>
+              <div className="vocab-hint">{vocabHint}</div>
+              <div className="chat-area">
+                <div className="chat-messages" ref={chatMessagesRef}>
+                  {chatMessages.map((message) => (
+                    <div key={message.id} className={`msg ${message.role === 'user' ? 'user' : 'ai'}`}>
+                      {message.role === 'assistant' ? renderHighlightedText(message.content) : message.content}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <div className="chat-input-row">
-              <input
-                value={chatInput}
-                placeholder="メッセージを入力…"
-                onChange={(event) => setChatInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') sendChat();
-                }}
-              />
-              <button onClick={sendChat}>送信</button>
-            </div>
-          </div>
+                <div className="chat-input-row">
+                  <input
+                    value={chatInput}
+                    placeholder="メッセージを入力…"
+                    onChange={(event) => setChatInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') sendChat();
+                    }}
+                  />
+                  <button onClick={sendChat}>送信</button>
+                </div>
+              </div>
+            </>
           )}
         </div>
       )}
 
       {currentTab === 'story' && (
         <div>
-          <div className="vocab-hint">{vocabHint}</div>
           {!hasApiKey ? (
             <div className="key-needed">
               <div>编故事需要 API key。添加单词和复习可以照常使用；填好 key 后就能用今日单词生成短故事。</div>
@@ -1204,27 +1271,28 @@ export default function App() {
             </div>
           ) : (
             <>
-          <div className="story-actions">
-            <button className="btn-primary" disabled={isWritingStory} onClick={generateStory}>
-              {story ? '再生成一篇' : '用这些词写短故事'}
-            </button>
-          </div>
-          {isWritingStory && <div className="loading-line">— 物語を書いています…</div>}
-          {story && (
-            <div className="story-card">
-              <div className="story-label">日本語</div>
-              <div className="story-ja">{renderHighlightedText(story.story_ja)}</div>
-              <div className="story-label">中文</div>
-              <div className="story-zh">{renderHighlightedText(story.story_zh)}</div>
-            </div>
-          )}
-          {!story && !isWritingStory && (
-            <div className="empty-state">
-              今日の単語で短い物語を作ります
-              <br />
-              上のボタンを押してください
-            </div>
-          )}
+              <div className="vocab-hint">{vocabHint}</div>
+              <div className="story-actions">
+                <button className="btn-primary" disabled={isWritingStory} onClick={generateStory}>
+                  {story ? '再生成一篇' : '用这些词写短故事'}
+                </button>
+              </div>
+              {isWritingStory && <div className="loading-line">— 物語を書いています…</div>}
+              {story && (
+                <div className="story-card">
+                  <div className="story-label">日本語</div>
+                  <div className="story-ja">{renderHighlightedText(story.story_ja)}</div>
+                  <div className="story-label">中文</div>
+                  <div className="story-zh">{renderHighlightedText(story.story_zh)}</div>
+                </div>
+              )}
+              {!story && !isWritingStory && (
+                <div className="empty-state">
+                  今日の単語で短い物語を作ります
+                  <br />
+                  上のボタンを押してください
+                </div>
+              )}
             </>
           )}
         </div>

@@ -116,7 +116,7 @@
     .msg { max-width: 80%; font-size: 14px; line-height: 1.7; }
     .msg.user { align-self: flex-end; background: var(--paper2); border: 0.5px solid var(--border); border-radius: 12px 12px 3px 12px; padding: 8px 14px; }
     .msg.ai { align-self: flex-start; }
-    .msg.ai .vocab-highlight { background: var(--paper2); border-bottom: 1px solid var(--border2); padding: 0 2px; border-radius: 2px; }
+    .vocab-highlight { background: var(--paper2); border-bottom: 1px solid var(--border2); padding: 0 2px; border-radius: 2px; }
     .chat-input-row { display: flex; border-top: 0.5px solid var(--border); }
     .chat-input-row input { flex: 1; border: none; background: var(--paper); padding: 10px 14px; font-family: var(--serif); font-size: 16px; color: var(--ink); }
     .chat-input-row input:focus { outline: none; }
@@ -136,8 +136,8 @@
     .text-btn:hover { color: var(--ink); }
     .text-btn.danger:hover { color: var(--red); }
     .edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-    .edit-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-family: var(--mono); color: var(--ink3); }
-    .edit-grid input { font-family: var(--serif); font-size: 16px; padding: 6px 10px; border: 0.5px solid var(--border2); border-radius: 6px; background: var(--paper); color: var(--ink); }
+    .edit-grid label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11px; font-family: var(--mono); color: var(--ink3); }
+    .edit-grid input { width: 100%; min-width: 0; font-family: var(--serif); font-size: 16px; padding: 6px 10px; border: 0.5px solid var(--border2); border-radius: 6px; background: var(--paper); color: var(--ink); }
     .edit-wide { grid-column: 1 / -1; }
     .story-actions { margin-bottom: 1rem; }
     .story-card { border: 0.5px solid var(--border); border-radius: 12px; padding: 1.25rem 1.35rem; background: var(--paper); line-height: 1.9; }
